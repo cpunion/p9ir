@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -102,11 +103,22 @@ func TestStdlibHashCRC32_AMD64_Compile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(ll, `"target-features"="+crc32"`) {
-		t.Fatalf("missing crc32 target-features attr:\n%s", ll)
-	}
-	if !strings.Contains(ll, `"target-features"="+pclmul"`) {
-		t.Fatalf("missing pclmul target-features attr:\n%s", ll)
+
+	for _, check := range []struct {
+		name    string
+		feature string
+	}{
+		{"hash/crc32.castagnoliSSE42", "+crc32"},
+		{"hash/crc32.castagnoliSSE42Triple", "+crc32"},
+		{"hash/crc32.ieeeCLMUL", "+pclmul"},
+	} {
+		features, ok := extractLLVMFuncTargetFeatures(ll, check.name)
+		if !ok {
+			t.Fatalf("%s has no target-features attribute, want %s:\n%s", check.name, check.feature, ll)
+		}
+		if !strings.Contains(","+features+",", ","+check.feature+",") {
+			t.Fatalf("%s target features %q are missing %s", check.name, features, check.feature)
+		}
 	}
 	if strings.Contains(ll, "__plan9asm_x86_") {
 		t.Fatalf("unexpected per-instruction noinline helper in stdlib crc32_amd64.s:\n%s", ll)
@@ -123,4 +135,57 @@ func TestStdlibHashCRC32_AMD64_Compile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clang failed: %v\n%s", err, string(out))
 	}
+}
+
+var (
+	attrGroupDefRe = regexp.MustCompile(`^attributes (#[0-9]+)\s*=\s*\{(.*)\}$`)
+	attrGroupUseRe = regexp.MustCompile(`#[0-9]+`)
+)
+
+func extractLLVMFuncTargetFeatures(ll, funcName string) (string, bool) {
+	groups := map[string]string{}
+	for _, line := range strings.Split(ll, "\n") {
+		if m := attrGroupDefRe.FindStringSubmatch(strings.TrimSpace(line)); len(m) == 3 {
+			groups[m[1]] = m[2]
+		}
+	}
+	needles := []string{`@"`, `@`}
+	for _, line := range strings.Split(ll, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "define ") {
+			continue
+		}
+		matched := false
+		for _, prefix := range needles {
+			suffix := "("
+			if prefix == `@"` {
+				suffix = `"(`
+			}
+			if strings.Contains(trimmed, prefix+funcName+suffix) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		closeParen := strings.LastIndexByte(trimmed, ')')
+		openBrace := strings.LastIndexByte(trimmed, '{')
+		if closeParen < 0 || openBrace <= closeParen {
+			return "", false
+		}
+		attrText := trimmed[closeParen+1 : openBrace]
+		if m := targetFeaturesAttr.FindStringSubmatch(attrText); len(m) == 2 {
+			return m[1], true
+		}
+		for _, ref := range attrGroupUseRe.FindAllString(attrText, -1) {
+			if body, ok := groups[ref]; ok {
+				if m := targetFeaturesAttr.FindStringSubmatch(body); len(m) == 2 {
+					return m[1], true
+				}
+			}
+		}
+		return "", false
+	}
+	return "", false
 }
