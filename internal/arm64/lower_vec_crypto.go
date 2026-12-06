@@ -144,7 +144,7 @@ func (c *arm64Ctx) lowerCryptoIntrinsic(op asm.Op, rotImm int64, dst asm.Reg, sr
 		}
 		h1 := c.cryptoEmit("shufflevector <16 x i8> %s, <16 x i8> poison, <8 x i32> %s", srcs[0], mask)
 		h2 := c.cryptoEmit("shufflevector <16 x i8> %s, <16 x i8> poison, <8 x i32> %s", srcs[1], mask)
-		r := c.cryptoEmit("call <8 x i16> @llvm.aarch64.neon.pmull(<8 x i8> %s, <8 x i8> %s)", h1, h2)
+		r := c.cryptoEmit("call <8 x i16> @llvm.aarch64.neon.pmull.v8i16(<8 x i8> %s, <8 x i8> %s)", h1, h2)
 		return toBytes("<8 x i16>", r), true
 	}
 	return "", false

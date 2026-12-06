@@ -46,7 +46,7 @@ done:
 		"@llvm.aarch64.crypto.sha256h(",
 		"@llvm.aarch64.crypto.sha256su0(",
 		"@llvm.aarch64.neon.pmull64(",
-		"@llvm.aarch64.neon.pmull(",
+		"@llvm.aarch64.neon.pmull.v8i16(",
 		"@llvm.aarch64.crc32x(",
 		`"target-features"="+aes,+crc,+sha2"`,
 	} {
