@@ -178,7 +178,7 @@ jobs:
           CGO_ENABLED: '0'
           PLAN9ASM_CROSS_EXEC: '1'
         run: |
-          go test -count=1 -v . -run '^(TestCrossLinuxRuntimeMatrix|TestARM64Conformance|TestARM64NEONGoAssemblerDifferential)$'
+          go test -count=1 -v . -run '^(TestCrossLinuxRuntimeMatrix|TestARM64Conformance|TestARM64NEONGoAssemblerDifferential|TestP9VerifyOpTableDifferentialCrossExec)$'
 
   race:
     name: race (Ubuntu, Go 1.27.x)

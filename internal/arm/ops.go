@@ -893,3 +893,8 @@ func (c *armCtx) lowerARMMOVFOrD(op, cond string, postInc bool, ins asm.Instr) e
 		return fmt.Errorf("arm %s unsupported dst: %q", op, ins.Raw)
 	}
 }
+
+// AllOpSpecs returns all declarative OpSpecs registered in the ARM OpTable.
+func AllOpSpecs() []asm.OpSpec {
+	return asm.CollectOpSpecs(OpTable)
+}
