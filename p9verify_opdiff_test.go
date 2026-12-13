@@ -466,18 +466,24 @@ func runOpTableDifferentialTarget(t *testing.T, tgt opDiffTarget) {
 	if err := os.WriteFile(llPath, []byte(ll), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	compileLLPath := llPath
 	if opt != "" {
-		cmd := exec.Command(opt, "-S", "-passes=verify,mem2reg", llPath)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
+		promotedPath := filepath.Join(dir, "promoted.ll")
+		cmd := exec.Command(opt, "-S", "-passes=verify,mem2reg", llPath, "-o", promotedPath)
+		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("[%s] opt -passes=verify,mem2reg failed: %v\n%s", tgt.name, err, out)
 		}
-		if leaks := auditMem2RegUndefPoison(string(out)); len(leaks) > 0 {
+		promotedBytes, err := os.ReadFile(promotedPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leaks := auditMem2RegUndefPoison(string(promotedBytes)); len(leaks) > 0 {
 			if len(leaks) > 20 {
 				leaks = leaks[:20]
 			}
 			t.Fatalf("[%s] Layer 1 undef/poison leak after mem2reg:\n%s", tgt.name, strings.Join(leaks, "\n"))
 		}
+		compileLLPath = promotedPath
 	}
 
 	objPath := filepath.Join(dir, "lowered.o")
@@ -485,7 +491,7 @@ func runOpTableDifferentialTarget(t *testing.T, tgt opDiffTarget) {
 	if tgt.llcMattr != "" {
 		llcArgs = append(llcArgs, "-mattr="+tgt.llcMattr)
 	}
-	llcArgs = append(llcArgs, "-o", objPath, llPath)
+	llcArgs = append(llcArgs, "-o", objPath, compileLLPath)
 	if out, err := exec.Command(llc, llcArgs...).CombinedOutput(); err != nil {
 		t.Fatalf("[%s] llc failed: %v\n%s", tgt.name, err, out)
 	}
@@ -548,6 +554,41 @@ func runOpTableDifferentialTarget(t *testing.T, tgt opDiffTarget) {
 		mismatches = append(mismatches, fmt.Sprintf("MISMATCH [%s] %s (op=%s):\n  go_asm: %s\n  p9ir  : %s\n  asm:\n%s",
 			tgt.name, fnName, tc.opName, gotOracle[i], gotP9IR[i], tc.body))
 	}
+	// Non-constant flag sanity check: ensure packFlags / packNZCV actually read live
+	// flags (not clobbered constants!) by verifying all 4 core flag bits vary across vectors.
+	flagProbeFn := map[string]string{
+		"amd64": "amd64_alu_ADDQ",
+		"386":   "x86_32_alu_ADDL",
+		"arm64": "arm64_alu_ADDS",
+		"arm":   "arm_cur_alu_flags",
+	}[tgt.goarch]
+	var flagOr, flagAnd uint64
+	flagSeen := 0
+	for _, ln := range gotOracle {
+		fields := strings.Fields(ln)
+		if len(fields) >= 4 && fields[0] == flagProbeFn {
+			v, err := strconv.ParseUint(fields[3], 16, 64)
+			if err != nil {
+				t.Fatalf("[%s] parse flag mask %q for %s: %v", tgt.name, fields[3], flagProbeFn, err)
+			}
+			if flagSeen == 0 {
+				flagOr, flagAnd = v, v
+			} else {
+				flagOr |= v
+				flagAnd &= v
+			}
+			flagSeen++
+		}
+	}
+	wantBits := uint64(0x0f) // CF/ZF/SF/OF on x86, N/Z/C/V on arm64/arm
+	if tgt.goarch == "amd64" || tgt.goarch == "386" {
+		wantBits = 0x1f // also verify PF bit4 varies!
+	}
+	if flagSeen == 0 || (flagOr&wantBits) != wantBits || (flagAnd&wantBits) != 0 {
+		t.Fatalf("[%s] flag capture sanity failed on %s (seen=%d, or=0x%x, and=0x%x, wantBits=0x%x): flags appear constant or clobbered!",
+			tgt.name, flagProbeFn, flagSeen, flagOr, flagAnd, wantBits)
+	}
+
 	t.Logf("[%s] Layer 2 OpTable Differential: %d ops synthesized, %d vector evaluations verified against official `go tool asm` (%d op mismatches)",
 		tgt.name, len(tgt.cases), len(gotOracle), len(mismatches))
 	if len(mismatches) > 0 {
@@ -807,19 +848,25 @@ func TestP9VerifyOpTableSynthesizerCompileAll4Arches(t *testing.T) {
 			if err := os.WriteFile(llPath, []byte(ll), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			compileLLPath := llPath
 			if opt != "" {
-				out, err := exec.Command(opt, "-S", "-passes=verify,mem2reg", llPath).CombinedOutput()
-				if err != nil {
+				promotedPath := filepath.Join(dir, "promoted.ll")
+				if out, err := exec.Command(opt, "-S", "-passes=verify,mem2reg", llPath, "-o", promotedPath).CombinedOutput(); err != nil {
 					t.Fatalf("[%s] opt -passes=verify,mem2reg failed: %v\n%s", tgt.name, err, out)
 				}
-				if leaks := auditMem2RegUndefPoison(string(out)); len(leaks) > 0 {
+				promotedBytes, err := os.ReadFile(promotedPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if leaks := auditMem2RegUndefPoison(string(promotedBytes)); len(leaks) > 0 {
 					if len(leaks) > 20 {
 						leaks = leaks[:20]
 					}
 					t.Fatalf("[%s] Layer 1 undef/poison leak after mem2reg:\n%s", tgt.name, strings.Join(leaks, "\n"))
 				}
+				compileLLPath = promotedPath
 			}
-			llcArgs := []string{"-mtriple=" + tgt.triple, "-O2", "-filetype=obj", "-mattr=" + tgt.llcMattr, "-o", filepath.Join(dir, "lowered.o"), llPath}
+			llcArgs := []string{"-mtriple=" + tgt.triple, "-O2", "-filetype=obj", "-mattr=" + tgt.llcMattr, "-o", filepath.Join(dir, "lowered.o"), compileLLPath}
 			if out, err := exec.Command(llc, llcArgs...).CombinedOutput(); err != nil {
 				t.Fatalf("[%s] llc failed: %v\n%s", tgt.name, err, out)
 			}

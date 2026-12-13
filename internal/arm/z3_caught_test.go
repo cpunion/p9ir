@@ -95,9 +95,24 @@ func TestARMMmulsUses64BitBorrow(t *testing.T) {
 		t.Fatalf("TranslateFunc error = %v", err)
 	}
 	ir := b.String()
-	for _, want := range []string{"shl i64 ", ", 32", "sub i64 ", "lshr i64 "} {
-		if !strings.Contains(ir, want) {
-			t.Fatalf("expected 64-bit SMMLS borrow lowering (%q), got:\n%s", want, ir)
+	// Verify exact SMMLS operand order: accHi = (zext(acc) << 32), prod = sext(a)*sext(b),
+	// diff = accHi - prod (NOT prod - accHi!), result = trunc(lshr(diff, 32)).
+	var accHi, prod, diff string
+	for _, ln := range strings.Split(ir, "\n") {
+		ln = strings.TrimSpace(ln)
+		if strings.Contains(ln, "= shl i64 ") && strings.HasSuffix(ln, ", 32") {
+			accHi = strings.TrimSpace(strings.Split(ln, "=")[0])
+		} else if strings.Contains(ln, "= mul i64 ") {
+			prod = strings.TrimSpace(strings.Split(ln, "=")[0])
+		} else if accHi != "" && prod != "" && strings.Contains(ln, "= sub i64 "+accHi+", "+prod) {
+			diff = strings.TrimSpace(strings.Split(ln, "=")[0])
 		}
+	}
+	if accHi == "" || prod == "" || diff == "" {
+		t.Fatalf("expected exact 64-bit SMMLS operand order `sub i64 %s, %s` (accHi=%q, prod=%q, diff=%q), got:\n%s",
+			accHi, prod, accHi, prod, diff, ir)
+	}
+	if !strings.Contains(ir, "= lshr i64 "+diff+", 32") {
+		t.Fatalf("expected `lshr i64 %s, 32` on SMMLS difference, got:\n%s", diff, ir)
 	}
 }
