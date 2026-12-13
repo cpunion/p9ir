@@ -295,7 +295,7 @@ func (c *amd64Ctx) scanUsedRegs() {
 					markReg(asm.DX)
 				}
 			case "SYSCALL":
-				for _, r := range []asm.Reg{asm.AX, asm.DI, asm.SI, asm.DX, asm.Reg("R10"), asm.Reg("R8"), asm.Reg("R9"), asm.CX, asm.Reg("R11")} {
+				for _, r := range []asm.Reg{asm.AX, asm.DI, asm.SI, asm.DX, asm.Reg("R10"), asm.Reg("R8"), asm.Reg("R9"), asm.CX, asm.Reg("R11"), asm.SP} {
 					markReg(r)
 				}
 			case "INT":
@@ -332,6 +332,23 @@ func (c *amd64Ctx) scanUsedRegs() {
 			case "LEAVEW", "LEAVEL", "LEAVEQ":
 				markReg(asm.BP)
 				markReg(asm.SP)
+			}
+			if (op == "CALL" || op == "JMP") && len(ins.Args) == 1 && ins.Args[0].Kind == asm.OpSym {
+				s := strings.TrimSpace(ins.Args[0].Sym)
+				if strings.HasPrefix(s, "*") {
+					inner := strings.TrimSpace(strings.TrimPrefix(s, "*"))
+					if !strings.HasSuffix(inner, "(SB)") {
+						markReg(asm.Reg(strings.ToUpper(inner)))
+					}
+				} else if op == "CALL" && strings.HasSuffix(s, "(SB)") {
+					if csig, ok := c.sigs[c.resolve(strings.TrimSuffix(s, "(SB)"))]; ok {
+						if fields, ok := asm.ParseLiteralStructFields(csig.Ret); ok && asm.LiteralFieldsAllScalar(fields) {
+							for i := 0; i < len(fields) && i < len(x86GoABIRegs); i++ {
+								markReg(x86GoABIRegs[i])
+							}
+						}
+					}
+				}
 			}
 			if explicit, mask, ok := x86PackedString(asm.Op(op)); ok {
 				if explicit {
