@@ -420,7 +420,10 @@ func synthesizeARM64OpDiffCases(specs []asm.OpSpec) []opDiffCase {
 // Plan 9 assembly test harnesses for baseline SSE2 + optional SSE4.2/BMI/AVX2.
 func synthesizeAMD64OpDiffCases(specs []asm.OpSpec, useSSE42, useBMI, useAVX2 bool) []opDiffCase {
 	const hdr = "\tMOVQ\tin+0(FP), R10\n\tMOVQ\tout+8(FP), R11\n\tMOVQ\t0(R10), AX\n\tMOVQ\t8(R10), BX\n\tMOVQ\t16(R10), CX\n\tMOVQ\t24(R10), DX\n"
-	const packFlags = "\tXORQ\tR12, R12\n\tXORQ\tR13, R13\n\tSETCS\tR12\n\tSETEQ\tR13\n\tSHLQ\t$1, R13\n\tORQ\tR13, R12\n\tXORQ\tR13, R13\n\tSETMI\tR13\n\tSHLQ\t$2, R13\n\tORQ\tR13, R12\n\tXORQ\tR13, R13\n\tSETOS\tR13\n\tSHLQ\t$3, R13\n\tORQ\tR13, R12\n\tXORQ\tR13, R13\n\tSETPS\tR13\n\tSHLQ\t$4, R13\n\tORQ\tR13, R12\n\tMOVQ\tR12, 8(R11)\n"
+	// Capture all 5 architectural EFLAGS bits (bit0=CF, bit1=ZF, bit2=SF, bit3=OF, bit4=PF)
+	// via flag-neutral SETcc + MOVBQZX BEFORE any shift/or modifies flags!
+	const packFlags = "\tSETCS\tR8\n\tSETEQ\tR9\n\tSETMI\tR12\n\tSETOS\tR13\n\tSETPS\tR14\n\tMOVBQZX\tR8, R8\n\tMOVBQZX\tR9, R9\n\tMOVBQZX\tR12, R12\n\tMOVBQZX\tR13, R13\n\tMOVBQZX\tR14, R14\n\tSHLQ\t$1, R9\n\tORQ\tR9, R8\n\tSHLQ\t$2, R12\n\tORQ\tR12, R8\n\tSHLQ\t$3, R13\n\tORQ\tR13, R8\n\tSHLQ\t$4, R14\n\tORQ\tR14, R8\n\tMOVQ\tR8, 8(R11)\n"
+	const packCF = "\tSETCS\tR12\n\tMOVBQZX\tR12, R12\n\tMOVQ\tR12, 8(R11)\n"
 	const vecHdr = "\tMOVQ\tin+0(FP), R10\n\tMOVQ\tout+8(FP), R11\n\tMOVOU\t0(R10), X0\n\tMOVOU\t16(R10), X1\n"
 	const vecOut = "\tMOVOU\tX0, 0(R11)\n"
 
@@ -490,9 +493,9 @@ func synthesizeAMD64OpDiffCases(specs []asm.OpSpec, useSSE42, useBMI, useAVX2 bo
 				add(opDiffCase{name: sanitizeOpDiffIdent("amd64_shimm_", op), opName: op, body: bodyImm})
 			case "rcl", "rcr":
 				// Seed CF from DX bit 0 via BTQ $0, DX, rotate by variable CX and imm $3!
-				bodyVar := hdr + fmt.Sprintf("\tBTQ\t$0, DX\n\tMOVQ\tBX, CX\n\t%s\tCX, AX\n\tSETCS\tR12\n\tANDQ\t$1, R12\n\tMOVQ\tAX, 0(R11)\n\tMOVQ\tR12, 8(R11)\n", op)
+				bodyVar := hdr + fmt.Sprintf("\tBTQ\t$0, DX\n\tMOVQ\tBX, CX\n\t%s\tCX, AX\n\tMOVQ\tAX, 0(R11)\n", op) + packCF
 				add(opDiffCase{name: sanitizeOpDiffIdent("amd64_rcvar_", op), opName: op, body: bodyVar})
-				bodyImm := hdr + fmt.Sprintf("\tBTQ\t$0, DX\n\t%s\t$3, AX\n\tSETCS\tR12\n\tANDQ\t$1, R12\n\tMOVQ\tAX, 0(R11)\n\tMOVQ\tR12, 8(R11)\n", op)
+				bodyImm := hdr + fmt.Sprintf("\tBTQ\t$0, DX\n\t%s\t$3, AX\n\tMOVQ\tAX, 0(R11)\n", op) + packCF
 				add(opDiffCase{name: sanitizeOpDiffIdent("amd64_rcimm_", op), opName: op, body: bodyImm})
 			}
 
@@ -511,7 +514,7 @@ func synthesizeAMD64OpDiffCases(specs []asm.OpSpec, useSSE42, useBMI, useAVX2 bo
 					add(opDiffCase{name: sanitizeOpDiffIdent("amd64_cnt_", op), opName: op, body: body})
 				}
 			case "bt", "bts", "btr", "btc":
-				body := hdr + fmt.Sprintf("\t%s\tBX, AX\n\tXORQ\tR12, R12\n\tSETCS\tR12\n\tMOVQ\tAX, 0(R11)\n\tMOVQ\tR12, 8(R11)\n", op)
+				body := hdr + fmt.Sprintf("\t%s\tBX, AX\n\tMOVQ\tAX, 0(R11)\n", op) + packCF
 				add(opDiffCase{name: sanitizeOpDiffIdent("amd64_bt_", op), opName: op, body: body})
 			case "andn", "bzhi", "bextr", "shlx", "shrx", "sarx":
 				if useBMI {
@@ -620,7 +623,10 @@ func synthesizeAMD64OpDiffCases(specs []asm.OpSpec, useSSE42, useBMI, useAVX2 bo
 // synthesize386OpDiffCases synthesizes 32-bit x86 (386) ground-truth harnesses.
 func synthesize386OpDiffCases(specs []asm.OpSpec) []opDiffCase {
 	const hdr = "\tMOVL\tin+0(FP), SI\n\tMOVL\tout+4(FP), DI\n\tMOVL\t0(SI), AX\n\tMOVL\t8(SI), BX\n\tMOVL\t16(SI), CX\n\tMOVL\t24(SI), DX\n"
-	const packFlags = "\tXORL\tBP, BP\n\tSETCS\tBP\n\tANDL\t$1, BP\n\tMOVL\tBP, 8(DI)\n"
+	// Capture all 5 architectural EFLAGS bits (bit0=CF, bit1=ZF, bit2=SF, bit3=OF, bit4=PF)
+	// before any flag-modifying op; AL/BL/CL/DL + 8(DI) are all legal 386 8-bit SETcc targets!
+	const packFlags = "\tSETCS\tAL\n\tSETEQ\tBL\n\tSETMI\tCL\n\tSETOS\tDL\n\tSETPS\t8(DI)\n\tMOVBLZX\tAL, SI\n\tMOVBLZX\tBL, BP\n\tSHLL\t$1, BP\n\tORL\tBP, SI\n\tMOVBLZX\tCL, BP\n\tSHLL\t$2, BP\n\tORL\tBP, SI\n\tMOVBLZX\tDL, BP\n\tSHLL\t$3, BP\n\tORL\tBP, SI\n\tMOVBLZX\t8(DI), BP\n\tSHLL\t$4, BP\n\tORL\tBP, SI\n\tMOVL\tSI, 8(DI)\n"
+	const packCF = "\tSETCS\tAL\n\tMOVBLZX\tAL, AX\n\tMOVL\tAX, 8(DI)\n"
 	const vecHdr = "\tMOVL\tin+0(FP), SI\n\tMOVL\tout+4(FP), DI\n\tMOVOU\t0(SI), X0\n\tMOVOU\t16(SI), X1\n"
 	const vecOut = "\tMOVOU\tX0, 0(DI)\n"
 
@@ -657,6 +663,9 @@ func synthesize386OpDiffCases(specs []asm.OpSpec) []opDiffCase {
 				add(opDiffCase{name: sanitizeOpDiffIdent("x86_32_carry_", op), opName: op, body: body})
 			case "neg", "not":
 				body := hdr + fmt.Sprintf("\t%s\tAX\n\tMOVL\tAX, 0(DI)\n", op)
+				if s.LLVMOp == "neg" {
+					body += packFlags
+				}
 				add(opDiffCase{name: sanitizeOpDiffIdent("x86_32_un_", op), opName: op, body: body})
 			}
 		case asm.FamilyShift:
@@ -665,7 +674,7 @@ func synthesize386OpDiffCases(specs []asm.OpSpec) []opDiffCase {
 				body := hdr + fmt.Sprintf("\tMOVL\tBX, CX\n\t%s\tCX, AX\n\tMOVL\tAX, 0(DI)\n", op)
 				add(opDiffCase{name: sanitizeOpDiffIdent("x86_32_sh_", op), opName: op, body: body})
 			case "rcl", "rcr":
-				body := hdr + fmt.Sprintf("\tBTL\t$0, DX\n\tMOVL\tBX, CX\n\t%s\tCX, AX\n\tMOVL\tAX, 0(DI)\n", op) + packFlags
+				body := hdr + fmt.Sprintf("\tBTL\t$0, DX\n\tMOVL\tBX, CX\n\t%s\tCX, AX\n\tMOVL\tAX, 0(DI)\n", op) + packCF
 				add(opDiffCase{name: sanitizeOpDiffIdent("x86_32_rc_", op), opName: op, body: body})
 			}
 		case asm.FamilyBit:
@@ -675,7 +684,7 @@ func synthesize386OpDiffCases(specs []asm.OpSpec) []opDiffCase {
 				add(opDiffCase{name: sanitizeOpDiffIdent("x86_32_bswap_", op), opName: op, body: body})
 			case "bt", "bts", "btr", "btc":
 				if s.Width == 32 {
-					body := hdr + fmt.Sprintf("\t%s\tBX, AX\n\tMOVL\tAX, 0(DI)\n", op) + packFlags
+					body := hdr + fmt.Sprintf("\t%s\tBX, AX\n\tMOVL\tAX, 0(DI)\n", op) + packCF
 					add(opDiffCase{name: sanitizeOpDiffIdent("x86_32_bt_", op), opName: op, body: body})
 				}
 			}

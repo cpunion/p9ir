@@ -80,3 +80,96 @@ func TestARM64NonFlag32BitALUAcceptsIdent(t *testing.T) {
 		}
 	}
 }
+
+func TestARM64OpDiffFixesUnit(t *testing.T) {
+	sig3 := asm.FuncSig{
+		Name: "example.f",
+		Args: []asm.LLVMType{asm.I64, asm.I64, asm.I64},
+		Ret:  asm.I64,
+		Frame: asm.FrameLayout{
+			Params: []asm.FrameSlot{
+				{Offset: 0, Type: asm.I64, Index: 0, Field: -1},
+				{Offset: 8, Type: asm.I64, Index: 1, Field: -1},
+				{Offset: 16, Type: asm.I64, Index: 2, Field: -1},
+			},
+			Results: []asm.FrameSlot{{Offset: 24, Type: asm.I64, Index: 0, Field: -1}},
+		},
+	}
+	translate := func(src string) string {
+		t.Helper()
+		file, err := asm.Parse(asm.ArchARM64, src)
+		if err != nil {
+			t.Fatalf("parse failed: %v", err)
+		}
+		var b strings.Builder
+		if err := TranslateFunc(&b, file.Funcs[0], sig3, testResolveSym("example"), nil, false, "aarch64-unknown-linux-gnu"); err != nil {
+			t.Fatalf("TranslateFunc failed: %v", err)
+		}
+		return b.String()
+	}
+
+	// 1. MSUB Rm, Ra, Rn, Rd => Ra - Rn*Rm (exact operand order: sub i64 <ra>, <prod>, NOT prod - ra!)
+	t.Run("MSUB_exact_operand_order", func(t *testing.T) {
+		ir := translate(`TEXT ·f(SB),NOSPLIT,$0-32
+	MOVD	a+0(FP), R0
+	MOVD	b+8(FP), R1
+	MOVD	c+16(FP), R2
+	MSUB	R0, R1, R2, R3
+	MOVD	R3, ret+24(FP)
+	RET
+`)
+		var r1Tmp, prod string
+		for _, ln := range strings.Split(ir, "\n") {
+			ln = strings.TrimSpace(ln)
+			if strings.Contains(ln, "= load i64, ptr %reg_R1") {
+				r1Tmp = strings.TrimSpace(strings.Split(ln, "=")[0])
+			} else if strings.Contains(ln, "= mul i64 ") {
+				prod = strings.TrimSpace(strings.Split(ln, "=")[0])
+			}
+		}
+		if r1Tmp == "" || prod == "" || !strings.Contains(ir, "= sub i64 "+r1Tmp+", "+prod) {
+			t.Fatalf("expected MSUB to emit `sub i64 %s, %s` (Ra - Rn*Rm), got:\n%s", r1Tmp, prod, ir)
+		}
+	})
+
+	// 2. EXTR $13, Rm(R0), Rn(R1), Rd(R3) => fshr(Rn, Rm, 13), NOT fshr(Rm, Rn, 13)!
+	t.Run("EXTR_exact_operand_order", func(t *testing.T) {
+		ir := translate(`TEXT ·f(SB),NOSPLIT,$0-32
+	MOVD	a+0(FP), R0
+	MOVD	b+8(FP), R1
+	EXTR	$13, R0, R1, R3
+	MOVD	R3, ret+24(FP)
+	RET
+`)
+		var r0Tmp, r1Tmp string
+		for _, ln := range strings.Split(ir, "\n") {
+			ln = strings.TrimSpace(ln)
+			if strings.Contains(ln, "= load i64, ptr %reg_R0") {
+				r0Tmp = strings.TrimSpace(strings.Split(ln, "=")[0])
+			} else if strings.Contains(ln, "= load i64, ptr %reg_R1") {
+				r1Tmp = strings.TrimSpace(strings.Split(ln, "=")[0])
+			}
+		}
+		want := "@llvm.fshr.i64(i64 " + r1Tmp + ", i64 " + r0Tmp + ", i64 13)"
+		if r0Tmp == "" || r1Tmp == "" || !strings.Contains(ir, want) {
+			t.Fatalf("expected EXTR to emit %q, got:\n%s", want, ir)
+		}
+	})
+
+	// 3. FMAXD / FMIND use IEEE-754 NaN-propagating @llvm.maximum / @llvm.minimum!
+	t.Run("FMAXD_FMIND_nan_propagating", func(t *testing.T) {
+		ir := translate(`TEXT ·f(SB),NOSPLIT,$0-32
+	FMOVD	a+0(FP), F0
+	FMOVD	b+8(FP), F1
+	FMAXD	F1, F0, F2
+	FMIND	F1, F2, F3
+	FMOVD	F3, ret+24(FP)
+	RET
+`)
+		for _, want := range []string{"@llvm.maximum.f64(", "@llvm.minimum.f64("} {
+			if !strings.Contains(ir, want) {
+				t.Fatalf("expected %q in FMAXD/FMIND IR, got:\n%s", want, ir)
+			}
+		}
+	})
+}

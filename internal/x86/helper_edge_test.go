@@ -36,8 +36,10 @@ func newAMD64CtxWithFuncForTest(t *testing.T, fn asm.Func, sig asm.FuncSig, sigs
 	if err := c.emitEntryAllocas(); err != nil {
 		t.Fatalf("emitEntryAllocas() error = %v", err)
 	}
-	// Synthetic direct-helper tests probe individual lowerers without populating fn.Instrs.
-	c.strictAllocas = false
+	// Synthetic direct-helper tests with empty fn.Instrs probe individual lowerers directly.
+	if len(fn.Instrs) == 0 {
+		c.strictAllocas = false
+	}
 	return c, &b
 }
 
@@ -571,6 +573,7 @@ func TestAMD64ArithmeticCoverage(t *testing.T) {
 		},
 	}
 	c, b := newAMD64CtxWithFuncForTest(t, fn, sig, nil)
+	c.strictAllocas = false // synthetic direct-helper probe calls lowerArith on extra regs outside fn.Instrs
 	mustLower := func(op asm.Op, ins asm.Instr) {
 		t.Helper()
 		if ok, term, err := c.lowerArith(op, ins); !ok || term || err != nil {
@@ -1155,6 +1158,7 @@ func TestAMD64FPMovCoverage(t *testing.T) {
 		},
 	}
 	c, b := newAMD64CtxWithFuncForTest(t, fn, sig, nil)
+	c.strictAllocas = false // synthetic direct-helper probe writes DX..R11 outside fn.Instrs
 	check := func(kind string, ins asm.Instr, ok bool, err error) {
 		t.Helper()
 		if err != nil {
@@ -1625,6 +1629,7 @@ func TestAMD64BranchCoverageDeep(t *testing.T) {
 		"example.tail": {Name: "example.tail", Args: []asm.LLVMType{asm.I64}, Ret: asm.I64},
 	}
 	c, b := newAMD64CtxWithFuncForTest(t, fn, asm.FuncSig{Name: "example.branch", Args: []asm.LLVMType{asm.I64}, Ret: asm.I64}, sigs)
+	c.strictAllocas = false // synthetic direct-helper probe writes AX..R9 outside NOP fn.Instrs
 	for _, tc := range []struct {
 		r asm.Reg
 		v string
@@ -1867,6 +1872,7 @@ func TestAMD64VectorAliasAndErrorCoverage(t *testing.T) {
 		},
 	}
 	c, b := newAMD64CtxWithFuncForTest(t, fn, sig, nil)
+	c.strictAllocas = false // synthetic direct-helper probe writes AX..DX outside vector-only fn.Instrs
 	for _, tc := range []struct {
 		r asm.Reg
 		v string
