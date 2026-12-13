@@ -479,10 +479,16 @@ func (c *amd64Ctx) lowerX86ExtraShift(spec asm.OpSpec, ins asm.Instr) error {
 		return c.lowerDoubleShift(spec.Op, ins)
 	}
 	ty := x86LLVMIntType(spec.Width)
-	if len(ins.Args) != 2 {
+	var cntOp, dstOp asm.Operand
+	allowImplicitOne := spec.LLVMOp == "rcl" || spec.LLVMOp == "rcr" || (spec.Width < 32 && spec.LLVMOp != "shl" && spec.Op != "SHRW")
+	switch {
+	case len(ins.Args) == 1 && allowImplicitOne:
+		cntOp, dstOp = asm.Operand{Kind: asm.OpImm, Imm: 1}, ins.Args[0]
+	case len(ins.Args) == 2:
+		cntOp, dstOp = ins.Args[0], ins.Args[1]
+	default:
 		return fmt.Errorf("amd64 %s expects count, dst: %q", spec.Op, ins.Raw)
 	}
-	cntOp, dstOp := ins.Args[0], ins.Args[1]
 	cur, storeDst, err := c.loadIntDestination(dstOp, ty)
 	if err != nil {
 		return err

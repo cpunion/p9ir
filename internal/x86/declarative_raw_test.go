@@ -843,3 +843,58 @@ func TestDecodeRawMoveExtendAndReservedVEX(t *testing.T) {
 		}
 	}
 }
+
+func TestX86BackportEdgeCases(t *testing.T) {
+	// 1. Negative imm8 on VPSLL*/VPSRL*/VPSRA* must wrap as uint8(imm) = 255.
+	for _, body := range []string{
+		"VPSLLW $-1, X1, X2\nRET",
+		"VPSLLD $-1, X1, X2\nRET",
+		"VPSLLQ $-1, X1, X2\nRET",
+		"VPSRLW $-1, Y1, Y2\nRET",
+		"VPSRLD $-1, Y1, Y2\nRET",
+		"VPSRLQ $-1, Y1, Y2\nRET",
+		"VPSRAW $-1, X1, X2\nRET",
+		"VPSRAD $-1, Y1, Y2\nRET",
+	} {
+		file, err := asm.Parse(asm.ArchAMD64, "TEXT ·f(SB),NOSPLIT,$0-0\n\t"+body+"\n")
+		if err != nil {
+			t.Fatalf("parse %q: %v", body, err)
+		}
+		var b strings.Builder
+		if err := TranslateFunc(&b, file.Funcs[0], asm.FuncSig{Name: "example.f", Ret: asm.Void}, testResolveSym("example"), nil, "amd64", "", asm.X87Auto, false); err != nil {
+			t.Fatalf("TranslateFunc(%q) error = %v", body, err)
+		}
+		if !strings.Contains(b.String(), "icmp uge i64 255,") {
+			t.Fatalf("expected wrapped imm8 255 in IR for %q:\n%s", body, b.String())
+		}
+	}
+
+	// 2. 1-operand implicit-count $1 shifts/rotates accepted where Plan 9 allows them.
+	for _, instr := range []string{
+		"ROLB AL", "ROLW AX", "RORB AL", "RORW AX",
+		"RCLB AL", "RCLW AX", "RCLL AX", "RCLQ AX",
+		"RCRB AL", "RCRW AX", "RCRL AX", "RCRQ AX",
+		"SHRB AL", "SARB AL", "SARW AX",
+	} {
+		file, err := asm.Parse(asm.ArchAMD64, "TEXT ·f(SB),NOSPLIT,$0-0\n\tCLC\n\t"+instr+"\n\tRET\n")
+		if err != nil {
+			t.Fatalf("parse %q: %v", instr, err)
+		}
+		var b strings.Builder
+		if err := TranslateFunc(&b, file.Funcs[0], asm.FuncSig{Name: "example.f", Ret: asm.Void}, testResolveSym("example"), nil, "amd64", "", asm.X87Auto, false); err != nil {
+			t.Fatalf("TranslateFunc(%q) error = %v", instr, err)
+		}
+	}
+
+	// 3. Strict 2-operand shifts/rotates must still reject 1-operand form.
+	for _, instr := range []string{"SHLB AX", "SHLW AX", "SHRW AX", "ROLL AX", "RORQ AX"} {
+		file, err := asm.Parse(asm.ArchAMD64, "TEXT ·f(SB),NOSPLIT,$0-0\n\t"+instr+"\n\tRET\n")
+		if err != nil {
+			t.Fatalf("parse %q: %v", instr, err)
+		}
+		var b strings.Builder
+		if err := TranslateFunc(&b, file.Funcs[0], asm.FuncSig{Name: "example.f", Ret: asm.Void}, testResolveSym("example"), nil, "amd64", "", asm.X87Auto, false); err == nil {
+			t.Fatalf("expected error for 1-operand %q, got nil", instr)
+		}
+	}
+}
