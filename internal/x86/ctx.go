@@ -248,32 +248,27 @@ func (c *amd64Ctx) scanUsedRegs() {
 	for _, blk := range c.blocks {
 		for _, ins := range blk.instrs {
 			op := strings.ToUpper(string(ins.Op))
-			for _, tbl := range []*asm.OpTable{OpTable, x86ExtraScalarTable} {
-				if spec, ok := tbl.Lookup(asm.Op(op)); ok && spec.Implicit != asm.ImplicitNone {
-					if spec.Implicit&asm.ImplicitAX != 0 {
-						markReg(asm.AX)
-					}
-					if spec.Implicit&asm.ImplicitBX != 0 {
-						markReg(asm.BX)
-					}
-					if spec.Implicit&asm.ImplicitCX != 0 {
-						markReg(asm.CX)
-					}
-					if spec.Implicit&asm.ImplicitDX != 0 {
-						markReg(asm.DX)
-					}
-					if spec.Implicit&asm.ImplicitSI != 0 {
-						markReg(asm.SI)
-					}
-					if spec.Implicit&asm.ImplicitDI != 0 {
-						markReg(asm.DI)
-					}
-					if spec.Implicit&asm.ImplicitSP != 0 {
-						markReg(asm.SP)
-					}
-					if spec.Implicit&asm.ImplicitX0 != 0 {
-						markReg(asm.Reg("X0"))
-					}
+			if spec, ok := OpTable.Lookup(asm.Op(op)); ok && spec.Implicit != asm.ImplicitNone {
+				if spec.Implicit&asm.ImplicitAX != 0 {
+					markReg(asm.AX)
+				}
+				if spec.Implicit&asm.ImplicitBX != 0 {
+					markReg(asm.BX)
+				}
+				if spec.Implicit&asm.ImplicitCX != 0 {
+					markReg(asm.CX)
+				}
+				if spec.Implicit&asm.ImplicitDX != 0 {
+					markReg(asm.DX)
+				}
+				if spec.Implicit&asm.ImplicitSI != 0 {
+					markReg(asm.SI)
+				}
+				if spec.Implicit&asm.ImplicitDI != 0 {
+					markReg(asm.DI)
+				}
+				if spec.Implicit&asm.ImplicitSP != 0 {
+					markReg(asm.SP)
 				}
 			}
 			baseOp := op
@@ -332,7 +327,7 @@ func (c *amd64Ctx) scanUsedRegs() {
 			case "MOVSB", "MOVSW", "MOVSL", "MOVSQ", "CMPSB", "CMPSW", "CMPSL", "CMPSQ":
 				markReg(asm.SI)
 				markReg(asm.DI)
-			case "REP", "REPN", "REPE", "REPNE":
+			case "REP", "REPN":
 				markReg(asm.CX)
 			case "LEAVEW", "LEAVEL", "LEAVEQ":
 				markReg(asm.BP)

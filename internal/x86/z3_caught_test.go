@@ -83,3 +83,60 @@ func TestImplicitDXAllocatedForCQOAndCDQWithIDIV(t *testing.T) {
 		})
 	}
 }
+
+func TestX86OpSpecGroupsAgreeOnImplicit(t *testing.T) {
+	groups := []struct {
+		name  string
+		specs []asm.OpSpec
+	}{
+		{"x86ScalarSpecs", x86ScalarSpecs},
+		{"x86BranchAndSystemSpecs", x86BranchAndSystemSpecs},
+		{"x86VecBinOpSpecs", x86VecBinOpSpecs},
+		{"x86VecOtherSpecs", x86VecOtherSpecs},
+		{"x86ExtraScalarSpecs", x86ExtraScalarSpecs},
+		{"x86ExtraSIMDSpecs", x86ExtraSIMDSpecs},
+		{"x86M2FMACVTSpecs", x86M2FMACVTSpecs},
+		{"x86M2VecExtSpecs", x86M2VecExtSpecs},
+		{"x86M3TailSpecs", x86M3TailSpecs},
+	}
+	type firstSeen struct {
+		group    string
+		implicit asm.RegMask
+	}
+	seen := make(map[asm.Op]firstSeen)
+	for _, g := range groups {
+		for _, spec := range g.specs {
+			if prev, ok := seen[spec.Op]; ok {
+				if prev.implicit != spec.Implicit {
+					t.Errorf("duplicate op %q implicit mask mismatch: %s has 0x%x, %s has 0x%x",
+						spec.Op, prev.group, prev.implicit, g.name, spec.Implicit)
+				}
+			} else {
+				seen[spec.Op] = firstSeen{group: g.name, implicit: spec.Implicit}
+			}
+			got, ok := OpTable.Lookup(spec.Op)
+			if !ok {
+				t.Errorf("op %q from %s missing from OpTable", spec.Op, g.name)
+				continue
+			}
+			if got.Implicit != spec.Implicit {
+				t.Errorf("OpTable[%q].Implicit = 0x%x, want 0x%x (from %s)", spec.Op, got.Implicit, spec.Implicit, g.name)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		op   asm.Op
+		want asm.RegMask
+	}{
+		{"DIVQ", asm.ImplicitAX | asm.ImplicitDX},
+		{"IDIVL", asm.ImplicitAX | asm.ImplicitDX},
+		{"IDIVQ", asm.ImplicitAX | asm.ImplicitDX},
+		{"CWD", asm.ImplicitAX | asm.ImplicitDX},
+		{"XLAT", asm.ImplicitAX | asm.ImplicitBX},
+	} {
+		got, ok := OpTable.Lookup(tc.op)
+		if !ok || got.Implicit != tc.want {
+			t.Errorf("OpTable[%q] = (ok=%v, implicit=0x%x), want (true, 0x%x)", tc.op, ok, got.Implicit, tc.want)
+		}
+	}
+}
