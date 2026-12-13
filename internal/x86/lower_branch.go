@@ -153,12 +153,30 @@ func (c *amd64Ctx) lowerBranch(bi int, ii int, op asm.Op, ins asm.Instr, emitBr 
 func (c *amd64Ctx) callIndirectAddr(addr string) error {
 	em := asm.NewIREmitter(c.b, c.newTmp)
 	fptr := em.IntToPtr("i64", addr)
-	di, _ := c.loadReg(asm.DI)
-	si, _ := c.loadReg(asm.SI)
-	dx, _ := c.loadReg(asm.DX)
-	cx, _ := c.loadReg(asm.CX)
-	r8, _ := c.loadReg(asm.Reg("R8"))
-	r9, _ := c.loadReg(asm.Reg("R9"))
+	di, err := c.loadRegOrZero(asm.DI)
+	if err != nil {
+		return err
+	}
+	si, err := c.loadRegOrZero(asm.SI)
+	if err != nil {
+		return err
+	}
+	dx, err := c.loadRegOrZero(asm.DX)
+	if err != nil {
+		return err
+	}
+	cx, err := c.loadRegOrZero(asm.CX)
+	if err != nil {
+		return err
+	}
+	r8, err := c.loadRegOrZero(asm.Reg("R8"))
+	if err != nil {
+		return err
+	}
+	r9, err := c.loadRegOrZero(asm.Reg("R9"))
+	if err != nil {
+		return err
+	}
 	// Model as a generic C-ABI style call carrying register arguments.
 	ret := em.Call("i64", fptr, fmt.Sprintf("i64 %s, i64 %s, i64 %s, i64 %s, i64 %s, i64 %s", di, si, dx, cx, r8, r9))
 	return c.storeReg(asm.AX, ret)
@@ -206,7 +224,7 @@ func (c *amd64Ctx) structArgFromSequentialRegs(aggTy asm.LLVMType, regs []asm.Re
 		if *regCursor >= len(regs) {
 			return "", fmt.Errorf("aggregate arg %s exceeds integer argument registers", aggTy)
 		}
-		value, err := c.loadReg(regs[*regCursor])
+		value, err := c.loadRegOrZero(regs[*regCursor])
 		*regCursor = *regCursor + 1
 		if err != nil {
 			return "", err
@@ -327,7 +345,7 @@ func (c *amd64Ctx) callSym(symOp asm.Operand) error {
 				r = x86GoABIRegs[regCursor]
 				regCursor++
 			}
-			v, err := c.loadReg(r)
+			v, err := c.loadRegOrZero(r)
 			if err != nil {
 				return err
 			}
@@ -468,7 +486,7 @@ func (c *amd64Ctx) tailCallAndRet(symOp asm.Operand) error {
 		} else {
 			return fmt.Errorf("amd64 tailcall: missing arg reg for %q arg %d", callee, i)
 		}
-		v, err := c.loadReg(r)
+		v, err := c.loadRegOrZero(r)
 		if err != nil {
 			return err
 		}
