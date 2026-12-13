@@ -321,7 +321,17 @@ func (c *arm64Ctx) lowerARM64ExtraALU(spec asm.OpSpec, ins asm.Instr) error {
 		if dstOp.Kind != asm.OpReg {
 			return fmt.Errorf("arm64 %s dst must be reg: %q", spec.Op, ins.Raw)
 		}
-		src, err := c.evalWidth(ins.Args[0], spec.Width)
+		evalOp := func(op asm.Operand) (string, error) {
+			if spec.Width == 32 && spec.Flags == asm.FlagsNone && (spec.LLVMOp == "add" || spec.LLVMOp == "sub" || spec.LLVMOp == "and" || spec.LLVMOp == "or" || spec.LLVMOp == "xor") {
+				v64, err := c.eval64(op, false)
+				if err != nil {
+					return "", err
+				}
+				return em.Trunc("i64", v64, "i32"), nil
+			}
+			return c.evalWidth(op, spec.Width)
+		}
+		src, err := evalOp(ins.Args[0])
 		if err != nil {
 			return err
 		}
@@ -329,7 +339,7 @@ func (c *arm64Ctx) lowerARM64ExtraALU(spec asm.OpSpec, ins asm.Instr) error {
 		if len(ins.Args) == 3 {
 			lhsOp = ins.Args[1]
 		}
-		lhs, err := c.evalWidth(lhsOp, spec.Width)
+		lhs, err := evalOp(lhsOp)
 		if err != nil {
 			return err
 		}

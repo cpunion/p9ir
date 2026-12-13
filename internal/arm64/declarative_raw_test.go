@@ -63,3 +63,20 @@ func TestARM64DeclarativeOpTableAndRawWordDecode(t *testing.T) {
 		}
 	}
 }
+
+func TestARM64NonFlag32BitALUAcceptsIdent(t *testing.T) {
+	for _, op := range []string{"ADDW", "SUBW", "ANDW", "ORRW", "EORW"} {
+		src := "TEXT ·f(SB),NOSPLIT,$0-0\n\t" + op + " sym, R0, R1\n\tRET\n"
+		file, err := asm.Parse(asm.ArchARM64, src)
+		if err != nil {
+			t.Fatalf("parse %s: %v", op, err)
+		}
+		var b strings.Builder
+		if err := TranslateFunc(&b, file.Funcs[0], asm.FuncSig{Name: "example.f", Ret: asm.Void}, testResolveSym("example"), nil, false, "aarch64-unknown-linux-gnu"); err != nil {
+			t.Fatalf("TranslateFunc(%s sym, R0, R1) error = %v", op, err)
+		}
+		if !strings.Contains(b.String(), "trunc i64 ") {
+			t.Fatalf("expected eval64+trunc i64 to i32 for %s:\n%s", op, b.String())
+		}
+	}
+}
